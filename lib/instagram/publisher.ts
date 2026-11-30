@@ -89,7 +89,12 @@ export async function publishDailyReel(
     if (options.jobId) {
       job = await jobs.findOne({ _id: new ObjectId(options.jobId) });
     } else {
-      const postedJobIds = (await col.distinct("jobId", { username, status: "published" })).filter(Boolean);
+      // distinct() is not allowed with the strict Stable API client
+      const postedJobIds = (
+        await col.find({ username, status: "published" }, { projection: { jobId: 1 } }).toArray()
+      )
+        .map((p) => p.jobId)
+        .filter((id): id is string => !!id);
       const candidates = await jobs
         .find({
           configId: String(config._id),
