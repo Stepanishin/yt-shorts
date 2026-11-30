@@ -1,15 +1,16 @@
 /**
- * Minimal Instagram API (Instagram Login) client for publishing Reels.
+ * Minimal Instagram Graph API client for publishing Reels.
  * Docs: https://developers.facebook.com/docs/instagram-platform/content-publishing
- * Required token scopes: instagram_business_basic, instagram_business_content_publish,
- * instagram_business_manage_comments.
+ *
+ * Auth: system user access token (SUAT) from the app's "Instagram API (unified
+ * login)" configuration — host graph.facebook.com, never expires.
+ * Required permissions: instagram_basic, instagram_content_publish, instagram_manage_comments.
  */
 import { encrypt, decrypt } from "@/lib/encryption";
 import { getMongoDatabase } from "@/lib/db/mongodb";
 
-const GRAPH = `https://graph.instagram.com/${process.env.INSTAGRAM_API_VERSION || "v23.0"}`;
+const GRAPH = `https://graph.facebook.com/${process.env.INSTAGRAM_API_VERSION || "v23.0"}`;
 const ACCOUNTS = "instagram_accounts";
-const REFRESH_AFTER_DAYS = 7; // long-lived tokens last 60 days
 
 export interface InstagramAccount {
   igUserId: string;
@@ -33,19 +34,19 @@ async function call<T>(method: "GET" | "POST", url: string, params: Record<strin
   return json;
 }
 
-export async function getMe(token: string) {
-  return call<{ user_id: string; username: string }>("GET", `${GRAPH}/me`, {
-    fields: "user_id,username",
+export async function getIgUser(igUserId: string, token: string) {
+  return call<{ id: string; username: string }>("GET", `${GRAPH}/${igUserId}`, {
+    fields: "id,username",
     access_token: token,
   });
 }
 
-/** Stores (or replaces) the account token, encrypted. */
-export async function saveAccount(token: string): Promise<InstagramAccount> {
-  const me = await getMe(token);
+/** Verifies the token can read the IG account and stores it encrypted. */
+export async function saveAccount(igUserId: string, token: string): Promise<InstagramAccount> {
+  const me = await getIgUser(igUserId, token);
   const db = await getMongoDatabase();
   const account: InstagramAccount = {
-    igUserId: me.user_id,
+    igUserId: me.id,
     username: me.username,
     encryptedToken: encrypt(token),
     tokenRefreshedAt: new Date(),
@@ -59,31 +60,11 @@ export async function saveAccount(token: string): Promise<InstagramAccount> {
   return account;
 }
 
-/** Returns a valid token for the account, refreshing it weekly. */
 export async function getAccountToken(username: string): Promise<{ igUserId: string; token: string }> {
   const db = await getMongoDatabase();
   const acc = await db.collection<InstagramAccount>(ACCOUNTS).findOne({ username });
   if (!acc) throw new Error(`Instagram account @${username} not connected (run scripts/instagram-connect.ts)`);
-  let token = decrypt(acc.encryptedToken);
-
-  const ageDays = (Date.now() - new Date(acc.tokenRefreshedAt).getTime()) / 86_400_000;
-  if (ageDays > REFRESH_AFTER_DAYS) {
-    try {
-      const r = await call<{ access_token: string }>("GET", "https://graph.instagram.com/refresh_access_token", {
-        grant_type: "ig_refresh_token",
-        access_token: token,
-      });
-      token = r.access_token;
-      await db.collection<InstagramAccount>(ACCOUNTS).updateOne(
-        { username },
-        { $set: { encryptedToken: encrypt(token), tokenRefreshedAt: new Date(), updatedAt: new Date() } }
-      );
-      console.log(`🔑 Instagram token refreshed for @${username}`);
-    } catch (error) {
-      console.error(`Instagram token refresh failed for @${username} (token ${ageDays.toFixed(0)} days old):`, error);
-    }
-  }
-  return { igUserId: acc.igUserId, token };
+  return { igUserId: acc.igUserId, token: decrypt(acc.encryptedToken) };
 }
 
 export interface PublishReelResult {
