@@ -78,8 +78,17 @@ export interface NewsAutoGenerationConfig {
   selectedTemplate?: "template1" | "template2"; // Template 1 = gradient (default), Template 2 = red/yellow
   template: NewsGenerationTemplate;
   youtube: YouTubeNewsSettings;
-  // Also render a variant without the YouTube "SUBSCRIBE" sticker for manual Instagram/TikTok posting
-  instagram?: { renderVariant: boolean };
+  instagram?: {
+    // Also render a variant without the YouTube "SUBSCRIBE" sticker for manual Instagram/TikTok posting
+    renderVariant?: boolean;
+    // Daily Reel auto-publish (lib/instagram/publisher.ts)
+    autoPublish?: {
+      enabled: boolean;
+      username: string; // connected account, e.g. "brillolatino_oficial"
+      hourUtc: number;
+      minuteUtc?: number;
+    };
+  };
   stats: NewsAutoGenerationStats;
   createdAt: Date;
   updatedAt: Date;

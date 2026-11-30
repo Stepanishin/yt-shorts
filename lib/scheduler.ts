@@ -5,6 +5,7 @@ import { runNewsIngestPT } from "./ingest-news/run-pt";
 import { runNewsIngestEN } from "./ingest-news/run-en";
 import { runNewsIngestSL } from "./ingest-news/run-sl";
 import { runRedditIngest } from "./ingest-reddit/run";
+import { runInstagramAutoPublish } from "./instagram/publisher";
 
 const CHECK_INTERVAL = 10 * 60 * 1000; // 10 минут в миллисекундах
 const AUTO_GEN_CHECK_INTERVAL = 1 * 60 * 60 * 1000; // 1 часа в миллисекундах
@@ -206,6 +207,13 @@ export function startScheduler() {
       console.error("❌ Error in Reddit memes ingest:", error);
     }
   }, REDDIT_INGEST_INTERVAL);
+
+  // === Instagram daily Reel (check every 10 min; publishes once per day after configured UTC time) ===
+  setInterval(() => {
+    runInstagramAutoPublish().catch((error) => {
+      console.error("❌ Error in Instagram auto-publish:", error);
+    });
+  }, CHECK_INTERVAL);
 
   console.log("✅ Scheduler started successfully");
 }
