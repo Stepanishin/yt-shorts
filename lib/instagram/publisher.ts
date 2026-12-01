@@ -82,6 +82,7 @@ export async function publishDailyReel(
   const db = await getMongoDatabase();
   const col = await postsCollection();
   const jobs = db.collection<NewsAutoGenerationJob>("auto_generation_queue_news");
+  const format = config.instagram?.autoPublish?.format ?? "classic";
 
   try {
     // 1. Candidate: explicit job, or best of last 24h not yet posted
@@ -107,33 +108,46 @@ export async function publishDailyReel(
         .limit(15)
         .toArray();
       if (candidates.length === 0) throw new Error("No completed news jobs in the last 24h");
-      const pickedId = await pickBestForInstagram(candidates.map((j) => ({ id: String(j._id), title: j.newsTitle })));
-      job = candidates.find((j) => String(j._id) === pickedId) ?? candidates[0];
+      // Classic format needs the sticker-free variant; prefer jobs that have it
+      const withVariant = candidates.filter((j) => j.results?.instagramVideoUrl);
+      const pool = format === "classic" && withVariant.length > 0 ? withVariant : candidates;
+      const pickedId = await pickBestForInstagram(pool.map((j) => ({ id: String(j._id), title: j.newsTitle })));
+      job = pool.find((j) => String(j._id) === pickedId) ?? pool[0];
     }
     if (!job) throw new Error(`Job ${options.jobId} not found`);
     const jobId = String(job._id);
     await col.updateOne({ username, date }, { $set: { jobId, newsTitle: job.newsTitle } });
 
-    // 2. Text + face box, then render
-    const [content, box] = await Promise.all([
-      generateReelContent(job.newsTitle, job.newsSummary),
-      detectSubjectBox(job.newsImageUrl),
-    ]);
-    const render = await renderInstagramReel({
-      imageUrl: job.newsImageUrl,
-      headline: content.headline,
-      beats: content.beats,
-      subjectBox: box,
-      audioUrl: job.selectedResources?.audioUrl,
-      audioStart: job.selectedResources?.audioTrimStart,
-      jobId,
-      handle: `@${username}`,
-    });
-    await col.updateOne({ username, date }, { $set: { reelUrl: render.videoUrl, caption: content.caption } });
+    // 2. Caption/comment always from GPT; video depends on format
+    let content: Awaited<ReturnType<typeof generateReelContent>>;
+    let videoUrl: string;
+    if (format === "classic") {
+      content = await generateReelContent(job.newsTitle, job.newsSummary);
+      videoUrl = job.results?.instagramVideoUrl || job.results?.renderedVideoUrl || "";
+      if (!videoUrl) throw new Error(`Job ${jobId} has no rendered video`);
+    } else {
+      const [c, box] = await Promise.all([
+        generateReelContent(job.newsTitle, job.newsSummary),
+        detectSubjectBox(job.newsImageUrl),
+      ]);
+      content = c;
+      const render = await renderInstagramReel({
+        imageUrl: job.newsImageUrl,
+        headline: content.headline,
+        beats: content.beats,
+        subjectBox: box,
+        audioUrl: job.selectedResources?.audioUrl,
+        audioStart: job.selectedResources?.audioTrimStart,
+        jobId,
+        handle: `@${username}`,
+      });
+      videoUrl = render.videoUrl;
+    }
+    await col.updateOne({ username, date }, { $set: { reelUrl: videoUrl, caption: content.caption } });
 
     // 3. Publish + first comment
     const { igUserId, token } = await getAccountToken(username);
-    const published = await publishReel(igUserId, token, render.videoUrl, content.caption);
+    const published = await publishReel(igUserId, token, videoUrl, content.caption);
     let commentId: string | undefined;
     if (content.firstComment) {
       try {

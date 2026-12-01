@@ -87,6 +87,9 @@ export interface NewsAutoGenerationConfig {
       username: string; // connected account, e.g. "brillolatino_oficial"
       hourUtc: number;
       minuteUtc?: number;
+      // "classic" (default) = YouTube render without SUBSCRIBE sticker (needs renderVariant),
+      // "native" = Instagram template from lib/instagram/render-reel.ts
+      format?: "classic" | "native";
     };
   };
   stats: NewsAutoGenerationStats;
